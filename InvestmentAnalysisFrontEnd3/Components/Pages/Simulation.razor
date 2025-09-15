@@ -1,0 +1,627 @@
+﻿@page "/simulation"
+@rendermode InteractiveServer
+@using InvestmentAnalysisLibrary
+@using InvestmentAnalysisLibrary.Datatypes
+@using InvestmentAnalysisLibrary.Util
+@inject IJSRuntime JSRuntime
+@inject MonteCarloSimulator Simulator
+@using Microsoft.JSInterop
+@using System.Text.Json
+@using Blazorise.Charts
+
+<h3>Simulation</h3>
+<div class="indices">
+    <select @onchange="HandleSelectionChange">
+        <option value="">Select indices</option>
+        @foreach(var index in availableIndices)
+        {
+        <option value="@index.Key">@index.Key</option>
+        }
+    </select>
+</div>
+
+<div class="selected-Indices">
+    @foreach(var index in selectedIndices)
+    {
+    <div>
+        <span class="selected-Index">@index.Key</span>
+        <label>S0 (start value)</label>
+        <input type="number" @bind="index.Value.Parameters.S0" class="parameter-input"/>
+        <label>V0 (start volatility)</label>
+        <input type="number" @bind="index.Value.Parameters.V0" class="parameter-input"/>
+        <label>Kappa (mean reversion rate)</label>
+        <input type="number" @bind="index.Value.Parameters.Kappa" class="parameter-input"/>
+        <label>Theta (long-term mean)</label>
+        <input type="number" @bind="index.Value.Parameters.Theta" class="parameter-input"/>
+        <label>Sigma (volatility of volatility)</label>
+        <input type="number" @bind="index.Value.Parameters.Sigma" class="parameter-input"/>
+        <label>Rho (correlation)</label>
+        <input type="number" @bind="index.Value.Parameters.Rho" class="parameter-input"/>
+        <label>Mu (expected return)</label>
+        <input type="number" @bind="index.Value.Parameters.Mu" class="parameter-input"/>
+        <label>R (risk-free rate)</label>
+        <input type="number" @bind="index.Value.Parameters.R" class="parameter-input"/>
+        <label>T (time to maturity)</label>
+        <input type="number" @bind="index.Value.Parameters.T" class="parameter-input"/>
+        <label>N (number of steps)</label>
+        <input type="number" @bind="index.Value.Parameters.N" class="parameter-input"/>
+        <label>Epsilon (step size)</label>
+        <input type="number" @bind="index.Value.Parameters.Epsilon" class="parameter-input"/>
+        <label>Relative Weight</label>
+        <input type="number" @bind="index.Value.RelativeWeight" class="parameter-input"/>
+        <button @onclick="() => RemoveIndex(index.Key)">Remove</button>
+        <button @onclick="() => ApplyIndex(index)">Apply</button>
+    </div>
+    }
+</div>
+
+<div class="simulation-adjustment-buttons">
+    <button @onclick="() => Simulator.TestForDips = !Simulator.TestForDips">
+        @(Simulator.TestForDips ? "Deactivate" : "Activate") Dips
+    </button>
+    <button @onclick="() => Simulator.TestForLongTermGrowth = !Simulator.TestForLongTermGrowth">
+        @(Simulator.TestForLongTermGrowth ? "Deactivate" : "Activate") Long Term Growth
+    </button>
+    <label for="long-term-goal">Long Term Goal</label>
+    <input type="number" id="long-term-goal" @bind="Simulator.LonTermGoal" disabled="@(!Simulator.TestForLongTermGrowth)" />
+    <button @onclick="() => Simulator.TestForTimeToReachGoal = !Simulator.TestForTimeToReachGoal">
+        @(Simulator.TestForTimeToReachGoal ? "Deactivate" : "Activate") Time To Reach Goal
+    </button>
+    <label for="time-to-reach-goal">Time To Reach Goal In days</label>
+    <input type="number" id="time-to-reach-goal" @bind="Simulator.TimeToReachGoal" disabled="@(!Simulator.TestForTimeToReachGoal)" />
+</div>
+
+<div class="savings-Fields">
+    <label for="savings">Monthly Savings: </label>
+    <input type="number" id="savings" @bind="Simulator.SavingsStruct.InitialMonthlySavings" />
+
+    <label for="savings-increment">Savings Increment:</label>
+    <input type="number" id="savings-increment" @bind="Simulator.SavingsStruct.MonthlySavingsIncrease" />
+
+    <label for="savings-increment-frequency">Increment Frequency In Months:</label>
+    <input type="number" id="savings-increment-frequency" @bind="Simulator.SavingsStruct.IncrementRythmInMonths" />
+
+    <label for="savings-increment-decrease">Decrease Per Iteration:</label>
+    <input type="number" id="savings-increment-decrease" @bind="Simulator.SavingsStruct.DecrementPerIteration" />
+
+    <label for="initial-savings">Initial Savings:</label>
+    <input type="number" id="initial-savings" @bind="Simulator.SavingsStruct.InitialInvestment" />
+</div>
+
+<div class="iteration-slider">
+    <label for="slider">Number of Iterations: @Simulator.NumeberOfIterations</label>
+    <input type="range" id="slider" min="100" max="10000" @bind="Simulator.NumeberOfIterations" @oninput="OnSliderChange" />
+</div>
+
+<div class="simulation-configuration-buttons">
+    <button @onclick="ToggleRetirementSelection">
+        @(Simulator.TestForRetirement ? "Deactivate" : "Activate")
+    </button>
+
+    <label for="takeout-rate">Takeout Rate In Percent</label>
+    <input type="number" id="takeout-rate" @bind="Simulator.RetirementParameters.AnualTakeOut" disabled="@(!Simulator.TestForRetirement)" />
+
+    <label for="remaining-lifetime">Remaining Lifetime In Days</label>
+    <input type="number" id="remaining-lifetime" @bind="Simulator.RetirementParameters.LengthOfRetirement" disabled="@(!Simulator.TestForRetirement)" />
+
+    <label for="retirement-savings">Retirement Savings</label>
+    <input type="number" id="retirement-savings" @bind="Simulator.RetirementParameters.RetirementSavings" disabled="@(!Simulator.TestForRetirement)" />
+
+    <label for="anual-inflation">Anual Inflation Rate</label>
+    <input type="number" id="anual-inflation" @bind="Simulator.RetirementParameters.AnualInflation" disabled="@(!Simulator.TestForRetirement)" />
+
+    <button @onclick="TogglePensionInclusion" disabled="@(!Simulator.TestForRetirement)">
+        @(Simulator.RetirementParameters.IncludePension ? "Deactivate" : "Activate")
+    </button>
+
+    <label for="time-to-pension">Days Until Pension</label>
+    <input type="number" id="time-to-pension" @bind="Simulator.RetirementParameters.DaysToPension" disabled="@(!Simulator.RetirementParameters.IncludePension || !Simulator.TestForRetirement)" />
+
+    <label for="pension">Pension</label>
+    <input type="number" id="pension" @bind="Simulator.RetirementParameters.Pension" disabled="@(!Simulator.RetirementParameters.IncludePension || !Simulator.TestForRetirement)" />
+</div>
+
+<div class="strategy-buttons">
+    <button @onclick="() => {buyAndHold = !buyAndHold; OnToggleStrategy(buyAndHoldString); }">@(buyAndHold ? "Deactivate" : "Activate") Buy and hold</button>
+    <button @onclick="() => {leaps = !leaps; OnToggleStrategy(leapsString); }">@(leaps ? "Deavtivate" : "Activate") Leaps</button>
+    <button @onclick="() => {pmcc = !pmcc; OnToggleStrategy(pmccString); }">@(pmcc ? "Deactivate" : "Activate") PMCC</button>
+    <button @onclick="() => {meanReversion = !meanReversion; OnToggleStrategy(meanReversionString); }">@(meanReversion ? "Deactivate" : "Activate") Mean Reversion</button>
+    <button @onclick="() => {antiStrategy = !antiStrategy; OnToggleStrategy(antiStrategyString); }">@(antiStrategy ? "Deactivate" : "Activate") AntiStrategy</button>
+    <button @onclick="() => {coveredCallStrategy = !coveredCallStrategy; OnToggleStrategy(coverCallString); }">@(coveredCallStrategy ? "Deactivate" : "Activate") Covered Calls</button>
+    <button @onclick="() => {deleverageStrategy = !deleverageStrategy; OnToggleStrategy(deleverageStrategyString); }">@(deleverageStrategy ? "Deactivate" : "Activate") Deleverage Strategy</button>
+</div>
+
+<div class=debug-button>
+    <button @onclick="OnDebug">Breakpoint</button>
+</div>
+
+<div class="simulation-start-button">
+    <button @onclick="ExecuteSimulation" disabled="@(Simulator.FractionalAllocationPerIndex.Values.Sum() != 1)">Run Simulation</button>
+</div>
+
+<div class="download-button">
+    <button @onclick="DownloadExcelFile" disabled="@(resultStatistics != null && resultStatistics.Count == 0)">Download Excel</button>
+</div>
+
+<div class="simulation-evaluator-configuration">
+    <button @onclick="() => { Simulator.SimulationEvaulator.IsMaxReturnActive = !Simulator.SimulationEvaulator.IsMaxReturnActive; }">
+        @(Simulator.SimulationEvaulator.IsMaxReturnActive ? "Deactivate" : "Activate") Max Return
+    </button>
+    <label for="max-return"></label>
+    <input type="number" id="max-return" @bind="Simulator.SimulationEvaulator.MaxReturn" disabled="@(!Simulator.SimulationEvaulator.IsMaxReturnActive)"/>
+    <button @onclick="() => { Simulator.SimulationEvaulator.IsMinReturnActive = !Simulator.SimulationEvaulator.IsMinReturnActive; }">
+        @(Simulator.SimulationEvaulator.IsMinReturnActive ? "Deactivate" : "Activate") Min Return
+    </button>
+    <label for="min-return"></label>
+    <input type="number" id="min-return" @bind="Simulator.SimulationEvaulator.MinReturn" disabled="@(!Simulator.SimulationEvaulator.IsMinReturnActive)"/>
+    <button @onclick="() => { Simulator.SimulationEvaulator.IsMaxVolatilityActive = !Simulator.SimulationEvaulator.IsMaxVolatilityActive; }">
+        @(Simulator.SimulationEvaulator.IsMaxVolatilityActive ? "Deactivate" : "Activate") Max Drawdown
+    </button>
+    <label for="max-volatility"></label>
+    <input type="number" id="max-volatility" @bind="Simulator.SimulationEvaulator.MaxVolatility" disabled="@(!Simulator.SimulationEvaulator.IsMaxVolatilityActive)"/>
+    <button @onclick="() => { Simulator.SimulationEvaulator.IsMinVolatilityActive = !Simulator.SimulationEvaulator.IsMinVolatilityActive; }">
+        @(Simulator.SimulationEvaulator.IsMinVolatilityActive ? "Deactivate" : "Activate") Min Drawdown
+    </button>
+    <label for="min-volatility"></label>
+    <input type="number" id="min-volatility" @bind="Simulator.SimulationEvaulator.MinVolatility" disabled="@(!Simulator.SimulationEvaulator.IsMinVolatilityActive)"/>
+</div>
+
+<!--
+@if (simulationEvaluated && Simulator.DailyAssetPricesPerSimulation.Count > 0)
+{
+    <div id="carouselExampleIndicators" class="carousel slide" data-bs-ride="carousel">
+        <div class="carousel-indicators">
+            @for (int i = 0; i < Simulator.DailyAssetPricesPerSimulation.Count; i++)
+            {
+                <button type="button" data-bs-target="#carouselExampleIndicators" data-bs-slide-to="@i" class="@(i == 0 ? "active" : "")" aria-current="@(i == 0 ? "true" : "false")" aria-label="Slide @i"></button>
+            }
+        </div>
+        <div class="carousel-inner">
+            @for (int i = 0; i < Simulator.DailyAssetPricesPerSimulation.Count; i++)
+            {
+                <div class="carousel-item @(i == 0 ? "active" : "")">
+                    <LineChart TItem="double" @ref="@(lineCharts[i])" />
+                </div>
+            }
+        </div>
+        <button class="carousel-control-prev" type="button" data-bs-target="#carouselExampleIndicators" data-bs-slide="prev">
+            <span class="carousel-control-prev-icon" aria-hidden="true"></span>
+            <span class="visually-hidden">Previous</span>
+        </button>
+        <button class="carousel-control-next" type="button" data-bs-target="#carouselExampleIndicators" data-bs-slide="next">
+            <span class="carousel-control-next-icon" aria-hidden="true"></span>
+            <span class="visually-hidden">Next</span>
+        </button>
+    </div>
+} -->
+
+<div class="result-table">
+    @if (simulationRunning && !simulationEvaluated)
+    {
+        <p>Simulation is running...</p>
+    }
+    @if (!simulationRunning && simulationEvaluated)
+    {
+        <h2>@GetIndicesAndWeightString()</h2>
+        <table>
+            <thead>
+            <tr>
+                <th>Strategy Name</th>
+                @if (Simulator.TestForLongTermGrowth)
+                {
+                    <th>Median Long Term Growth</th>
+                    <th>Mean Long Term Growth</th>
+                    <th>Geometric Mean Long Term Growth</th>
+                    <th>Probability Of Reaching Long Term Goal</th>
+                    @for (int i = 0; i < 9; i++)
+                    {
+                        <th>@(i + 1)th decile Long Term Growth</th>
+                    }
+                    <th>Median Result of Iterations that didnt reach Goal</th>
+                    <th>Mean Result of Iterations that didnt reach Goal</th>
+                    <th>STDV Long Term Growth</th>
+                }
+                @if (Simulator.TestForTimeToReachGoal)
+                {
+                    <th>Median Time To Reach Goal</th>
+                    <th>Mean Time To Reach Goal</th>
+                    <th>Geometric Mean Time To Reach Goal</th>
+                    <th>Probability Of Reaching Time Goal</th>
+                    @for (int i = 0; i < 9; i++)
+                    {
+                        <th>@(i + 1)th decile Time To Reach Goal</th>
+                    }
+                    <th>STDV Time To Reach Goal</th>
+                }
+                @if (Simulator.TestForDips)
+                {
+                    <th>Mean Number Of 50% Drops</th>
+                    <th>Mean Number Of 75% Drops</th>
+                }
+                @if (Simulator.TestForRetirement)
+                {
+                    <th>Risk Of Ruin In Retirement</th>
+                    <th>Mean Retirement Result</th>
+                }
+            </tr>
+            </thead>
+            <tbody>
+            @foreach(var strategy in resultStatistics )
+            {
+                <tr>
+                    <td>@strategy.Key</td>
+                    @if (Simulator.TestForLongTermGrowth)
+                    {
+                        <td>@strategy.Value.MedianLongTermResult.ToString("F2")</td>
+                        <td>@strategy.Value.MeanLongTermResult.ToString("F2")</td>
+                        <td>@strategy.Value.GeometricMeanLongTermResult</td>
+                        <td>@strategy.Value.FractionOfSuccessInReachingMoneyGoal.ToString("F3")</td>
+                        @for (int i = 0; i < 9; i++)
+                        {
+                            <td>@strategy.Value.DecilesLongTermResult[i].ToString("F2")</td>
+                        }
+                        <td>@strategy.Value.MedianResultOfResultsThatDidntReachLongTermGoal.ToString("F2")</td>
+                        <td>@strategy.Value.MeanLongTermResultOfResultsThatDidntReachLongTermGoal.ToString("F2")</td>
+                        <td>@strategy.Value.StandardDeviationLongTermResult.ToString("F2")</td>
+                    }
+                    @if (Simulator.TestForTimeToReachGoal)
+                    {
+                        <td>@strategy.Value.MedianTimeToReachGoal.ToString("F2")</td>
+                        <td>@strategy.Value.MeanTimeToReachGoal.ToString("F2")</td>
+                        <td>@strategy.Value.GeometricMeanTimeToReachGoal.ToString("F2")</td>
+                        <td>@strategy.Value.FractionOfSuccessInReachingTimeGoal.ToString("F3")</td>
+                        @for (int i = 0; i < 9; i++)
+                        {
+                            <td>@strategy.Value.DecilesTimeToReachGoal[i].ToString("F2")</td>
+                        }
+                        <td>@strategy.Value.StandardDeviationTimeToReachGoal.ToString("F2")</td>   
+                    }
+                    @if (Simulator.TestForDips)
+                    {
+                        <td>@strategy.Value.MeanNumberOf50PercentDrops.ToString("F3")</td>
+                        <td>@strategy.Value.MeanNumberOf75PercentDrops.ToString("F3")</td>
+                    }
+                    @if (Simulator.TestForRetirement)
+                    {
+                        <td>@strategy.Value.RiskOfRuinInRetirement.ToString("F3")</td>
+                        <td>@strategy.Value.MeanRetirementResult.ToString("F2")</td>
+                    }
+                </tr>
+            }
+            </tbody>
+        </table>
+    }
+</div>
+
+<style>
+    /* General Styles */
+    body {
+        font-family: Arial, sans-serif;
+        line-height: 1.5;
+        margin: 0;
+        padding: 0;
+        background-color: #f4f4f9;
+        color: #333;
+    }
+
+    h3 {
+        font-size: 1.8rem;
+        margin-bottom: 1rem;
+        color: #2c3e50;
+    }
+
+    /* Dropdown Menu */
+    .indices select {
+        width: 100%;
+        padding: 0.5rem;
+        font-size: 1rem;
+        border: 1px solid #ccc;
+        border-radius: 5px;
+        margin-bottom: 1rem;
+    }
+
+    /* Selected Indices Section */
+    .selected-Indices div {
+        background-color: #fff;
+        padding: 1rem;
+        margin-bottom: 1rem;
+        border: 1px solid #e0e0e0;
+        border-radius: 5px;
+    }
+
+    .selected-Index {
+        display: block;
+        font-weight: bold;
+        margin-bottom: 0.5rem;
+        color: #34495e;
+    }
+
+    .parameter-input {
+        width: calc(100% - 1rem);
+        padding: 0.4rem;
+        margin: 0.5rem 0;
+        font-size: 1rem;
+        border: 1px solid #ccc;
+        border-radius: 4px;
+    }
+
+    button {
+        padding: 0.6rem 1.2rem;
+        margin: 0.5rem;
+        font-size: 1rem;
+        color: #fff;
+        background-color: #3498db;
+        border: none;
+        border-radius: 4px;
+        cursor: pointer;
+    }
+
+    button:hover {
+        background-color: #2980b9;
+    }
+
+    /* Simulation Adjustment Buttons */
+    .simulation-adjustment-buttons {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 1rem;
+        margin-bottom: 1.5rem;
+    }
+
+    .simulation-adjustment-buttons label,
+    .savings-Fields label,
+    .simulation-configuration-buttons label {
+        font-weight: bold;
+        margin-right: 0.5rem;
+    }
+
+    /* Savings Fields */
+    .savings-Fields {
+        background-color: #f9f9f9;
+        padding: 1rem;
+        border: 1px solid #dcdcdc;
+        border-radius: 5px;
+        margin-bottom: 1.5rem;
+    }
+
+    .savings-Fields input {
+        margin-bottom: 1rem;
+        padding: 0.4rem;
+        width: calc(100% - 1rem);
+        border: 1px solid #ccc;
+        border-radius: 4px;
+    }
+
+    /* Iteration Slider */
+    .iteration-slider {
+        margin-bottom: 1.5rem;
+    }
+
+    .iteration-slider label {
+        display: block;
+        margin-bottom: 0.5rem;
+        font-weight: bold;
+    }
+
+    .iteration-slider input[type="range"] {
+        width: 100%;
+        cursor: pointer;
+    }
+
+    /* Simulation Configuration Buttons */
+    .simulation-configuration-buttons {
+        background-color: #f9f9f9;
+        padding: 1rem;
+        border: 1px solid #dcdcdc;
+        border-radius: 5px;
+        margin-bottom: 1.5rem;
+    }
+
+    .simulation-configuration-buttons button {
+        margin: 0.5rem 0;
+    }
+
+    /* Result Table */
+    .result-table {
+        overflow-x: auto;
+        margin-top: 1.5rem;
+    }
+
+    .result-table table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 1rem;
+        background-color: #fff;
+    }
+
+    .result-table th, .result-table td {
+        padding: 0.8rem;
+        border: 1px solid #ddd;
+        text-align: center;
+    }
+
+    .result-table th {
+        background-color: #2c3e50;
+        color: #fff;
+        font-weight: bold;
+    }
+
+    .result-table tr:nth-child(even) {
+        background-color: #f9f9f9;
+    }
+
+    .result-table tr:hover {
+        background-color: #f1f1f1;
+    }
+
+    /* Debug Button */
+    .debug-button {
+        margin-top: 1.5rem;
+        text-align: center;
+    }
+
+    /* Simulation Start Button */
+    .simulation-start-button {
+        margin-top: 1.5rem;
+        text-align: center;
+    }
+
+    .simulation-start-button button:disabled {
+        background-color: #ccc;
+        cursor: not-allowed;
+    }
+    .debug-button {
+        margin-top: 1.5rem;
+        text-align: center;
+    }
+
+    .debug-button button:disabled {
+        background-color: #ccc;
+        cursor: not-allowed;
+    }
+
+</style>
+
+
+@code {
+    private readonly Dictionary<string, HestonParameters> availableIndices = HestonParametersFactory.GetAllIndices();
+    private Dictionary<string, HestonParametersWithRelativeWeight> selectedIndices = new();
+    private Dictionary<string, ResultStatistics> resultStatistics;
+    private bool simulationRunning = false;
+    private bool simulationEvaluated = false;
+    private bool buyAndHold = false;
+    private bool leaps = false;
+    private bool pmcc = false;
+    private bool meanReversion = false;
+    private bool antiStrategy = false;
+    private bool coveredCallStrategy = false;
+    private bool deleverageStrategy = false;
+    private string buyAndHoldString = "LeveragedBuyAndHold";
+    private string coverCallString = "CoveredCall";
+    private string leapsString = "LeapsRollOver";
+    private string pmccString = "PoorMansCoveredCall";
+    private string meanReversionString = "MeanReversionWithLeaps";
+    private string antiStrategyString = "AntiStrategy";
+    private string deleverageStrategyString = "DeleverageStrategy";
+    private List<LineChart<double>> lineCharts = new();
+
+    
+    protected override void OnInitialized()
+    {
+        ;
+    }
+    
+    private void UpdateCharts()
+    {
+        lineCharts.Clear();
+        for (int i = 0; i < Simulator.DailyAssetPricesPerSimulation.Count; i++)
+        {
+            var lineChart = new LineChart<double>();
+            var lineChartDataset = new LineChartDataset<double>
+            {
+                Data = Simulator.DailyAssetPricesPerSimulation[i],
+                Label = $"Simulation {i + 1}",
+                BorderColor = "rgba(75, 192, 192, 1)",
+                Fill = false
+            };
+           //lineChart.AddDatasets(lineChartDataset);
+           lineChart.AddDataSet(lineChartDataset);
+            lineCharts.Add(lineChart);
+        }
+    }
+    
+    private void ApplyIndex(KeyValuePair<string, HestonParametersWithRelativeWeight> index)
+    {
+        Simulator.FractionalAllocationPerIndex[index.Key] = index.Value.RelativeWeight;
+        Simulator.ParametersPerIndex[index.Key] = index.Value.Parameters;
+    }
+    
+    private void OnToggleStrategy(string strategy)
+    {
+        if (Simulator.StrategyFactory.ViableStrategies.Any(str => str.StartsWith(strategy)))
+        {
+            Simulator.StrategyFactory.ViableStrategies.Remove(strategy);
+        }
+        else
+        {
+            Simulator.StrategyFactory.ViableStrategies.Add(strategy);
+        }
+    }
+    
+    private void HandleSelectionChange(ChangeEventArgs e)
+    {
+        var selectedValue = e.Value?.ToString();
+        if (!string.IsNullOrEmpty(selectedValue) && !selectedIndices.ContainsKey(selectedValue))
+        {
+            selectedIndices.Add(selectedValue, new HestonParametersWithRelativeWeight(availableIndices[selectedValue], 0.0));
+            StateHasChanged();
+        }
+    }
+
+    private string GetIndicesAndWeightString()
+    {
+        var indicesAndWwieght = Simulator.FractionalAllocationPerIndex.Where(x => x.Value > 0);
+        return string.Join(", ", indicesAndWwieght.Select(x => $"{x.Key}: {x.Value}"));
+    }
+    
+    private void ExecuteSimulation()
+    {
+        simulationEvaluated = false;
+        simulationRunning = true;
+        Simulator.RunSimulation();
+        resultStatistics = Simulator.EvaluateResults(); 
+        simulationRunning = false;
+        simulationEvaluated = true;
+        StateHasChanged();
+        //UpdateCharts();
+    }
+    
+    private void OnDebug()
+    {
+        ;
+    }
+    
+    private async Task DownloadExcelFile()
+    {
+        var excelBytes = ExcelGenerator.GenerateExcelFile(resultStatistics, 
+            Simulator.TestForLongTermGrowth, 
+            Simulator.TestForTimeToReachGoal, 
+            Simulator.TestForDips, 
+            Simulator.TestForRetirement);
+
+        var fileName = "ResultStatistics.xlsx";
+        await JSRuntime.InvokeVoidAsync("downloadFile", fileName, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", excelBytes);
+    }
+    
+    private void OnSliderChange(ChangeEventArgs e)
+    {
+        Simulator.NumeberOfIterations = Convert.ToUInt32(e.Value);
+    }
+    
+    private void RemoveIndex(string index)
+    {
+        Simulator.FractionalAllocationPerIndex[index] = 0;
+        selectedIndices.Remove(index);
+    }
+    
+    private void ToggleRetirementSelection()
+    {
+        Simulator.TestForRetirement = !Simulator.TestForRetirement;
+        Simulator.RetirementParameters.IncludePension = false;
+    }
+    
+    private void TogglePensionInclusion()
+    {
+        Simulator.RetirementParameters.IncludePension = !Simulator.RetirementParameters.IncludePension;
+    }
+}
+<script>
+    function downloadFile(fileName, mimeType, byteArray) {
+        const blob = new Blob([new Uint8Array(byteArray)], { type: mimeType });
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = fileName;
+        link.click();
+        URL.revokeObjectURL(link.href);
+    }
+</script>
